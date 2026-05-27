@@ -1275,7 +1275,7 @@ impl NextStateBFBSupport<DpuDiscoveringState> for DpuDiscoveringState {
         // DPF should be given priority over secure boot.
         // DPF does not support Secure boot.
         let is_dpf_based_provisioning_possible =
-            dpf_based_dpu_provisioning_possible(state, dpf_enabled_at_site, false);
+            dpf_based_dpu_provisioning_possible(state, dpf_enabled_at_site);
 
         if !is_dpf_based_provisioning_possible
             && enable_secure_boot
@@ -1303,7 +1303,7 @@ impl NextStateBFBSupport<ReprovisionState> for ReprovisionState {
     ) -> ReprovisionState {
         let bfb_support = bfb_install_support(&state.dpu_snapshots);
         let is_dpf_based_provisioning_possible =
-            dpf_based_dpu_provisioning_possible(state, dpf_enabled_at_site, true);
+            dpf_based_dpu_provisioning_possible(state, dpf_enabled_at_site);
         if is_dpf_based_provisioning_possible {
             ReprovisionState::DpfStates {
                 substate: DpfState::Reprovisioning,
@@ -2672,7 +2672,6 @@ pub enum HardwareHealthReportsConfig {
 pub fn dpf_based_dpu_provisioning_possible(
     state: &ManagedHostStateSnapshot,
     dpf_enabled_at_site: bool,
-    reprovisioing_case: bool,
 ) -> bool {
     // DPF is disabled at site.
     if !dpf_enabled_at_site {
@@ -2683,16 +2682,6 @@ pub fn dpf_based_dpu_provisioning_possible(
     if !state.host_snapshot.dpf.enabled {
         tracing::info!(
             "DPF based DPU provisioning is not possible because DPF is not enabled for the host {}.",
-            state.host_snapshot.id
-        );
-        return false;
-    }
-
-    // if it is reprovisioing case, initial ingestion should be done with dpf to continue
-    // reprovision.
-    if reprovisioing_case && !state.host_snapshot.dpf.used_for_ingestion {
-        tracing::info!(
-            "DPF based DPU reprovisioning is not possible because initial ingestion is not done with DPF - host {}.",
             state.host_snapshot.id
         );
         return false;

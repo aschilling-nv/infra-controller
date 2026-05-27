@@ -3445,7 +3445,7 @@ impl DpuMachineStateHandler {
                     ));
                 }
 
-                if dpf_based_dpu_provisioning_possible(state, self.dpf_sdk.is_some(), false) {
+                if dpf_based_dpu_provisioning_possible(state, self.dpf_sdk.is_some()) {
                     let mut txn = ctx.services.db_pool.begin().await?;
                     db::machine::mark_machine_ingestion_done_with_dpf(
                         &mut txn,

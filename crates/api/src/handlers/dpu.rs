@@ -39,7 +39,9 @@ use model::instance::config::extension_services::InstanceExtensionServiceConfig;
 use model::machine::machine_search_config::MachineSearchConfig;
 use model::machine::network::MachineNetworkStatusObservation;
 use model::machine::upgrade_policy::{AgentUpgradePolicy, BuildVersion};
-use model::machine::{InstanceState, LoadSnapshotOptions, ManagedHostState};
+use model::machine::{
+    InstanceState, LoadSnapshotOptions, ManagedHostState, dpf_based_dpu_provisioning_possible,
+};
 use model::machine_update_module::HOST_UPDATE_HEALTH_PROBE_ID;
 use model::network_segment::NetworkSegmentSearchConfig;
 use tonic::{Request, Response, Status};
@@ -1061,6 +1063,9 @@ pub(crate) async fn dpu_agent_upgrade_policy_action(
 
 /// Trigger DPU reprovisioning
 /// In case user passes a DPU ID, trigger_dpu_reprovisioning only for that particular DPU.
+/// Exception: if ingestion is needed during DPF reprovisioning (DPUNode/
+/// DPUDevice CRs are missing), reprovisioning is triggered for all DPUs on
+/// the host so CRs can be (re)created coherently.
 /// In case user passes a host id, trigger_dpu_reprovisioning
 pub(crate) async fn trigger_dpu_reprovisioning(
     api: &Api,
@@ -1125,7 +1130,26 @@ pub(crate) async fn trigger_dpu_reprovisioning(
     match req.mode() {
         Mode::Set => {
             let initiator = req.initiator().as_str_name();
-            if machine_id.machine_type().is_dpu() {
+            let dpf_first_ingestion_during_reprovisioning =
+                dpf_based_dpu_provisioning_possible(&snapshot, api.dpf_sdk.is_some())
+                    && match &api.dpf_sdk {
+                        Some(dpf_sdk) => {
+                            crate::dpf::dpf_dpudevices_or_dpunode_crs_noexist(
+                                dpf_sdk.as_ref(),
+                                &snapshot.host_snapshot,
+                            )
+                            .await
+                        }
+                        None => false,
+                    };
+            if dpf_first_ingestion_during_reprovisioning {
+                tracing::trace!(
+                    machine_id = %machine_id,
+                    host = %snapshot.host_snapshot.id,
+                    "Reprovisioning treated as first DPF ingestion due to missing DPUNode/DPUDevice CRs"
+                );
+            }
+            if machine_id.machine_type().is_dpu() && !dpf_first_ingestion_during_reprovisioning {
                 db::machine::trigger_dpu_reprovisioning_request(
                     &machine_id,
                     &mut txn,

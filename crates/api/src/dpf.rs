@@ -88,6 +88,24 @@ pub trait DpfOperations: Send + Sync + std::fmt::Debug {
     -> Result<Vec<ServiceTemplateVersion>, DpfError>;
 }
 
+/// Check whether the DPUNode or DPUDevice CRs are missing for the given host.
+/// Returns `true` if either the node or any devices are absent.
+/// Best-effort check: returns `false` when no DPF id is available or when
+/// snapshot retrieval fails, so callers treat it as non-DPF first ingestion.
+pub async fn dpf_dpudevices_or_dpunode_crs_noexist(
+    dpf_sdk: &dyn DpfOperations,
+    host: &model::machine::Machine,
+) -> bool {
+    let Some(dpf_id) = host.dpf_id() else {
+        return false;
+    };
+    let node_name = carbide_dpf::dpu_node_cr_name(&dpf_id);
+    let Ok(snapshot) = dpf_sdk.snapshot_host(&node_name).await else {
+        return false;
+    };
+    snapshot.dpu_node.is_none() || snapshot.dpu_devices.is_empty()
+}
+
 /// Applies carbide-specific labels to DPF resources.
 ///
 /// Label inheritance in DPF:
