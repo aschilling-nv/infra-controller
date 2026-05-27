@@ -129,22 +129,21 @@ async fn resolve_switch_identities(
 
 fn to_rms_power_operation(action: PowerAction) -> i32 {
     match action {
-        PowerAction::On => rms::PowerOperation::PowerOn as i32,
-        PowerAction::GracefulShutdown | PowerAction::ForceOff => {
-            rms::PowerOperation::PowerOff as i32
-        }
-        PowerAction::GracefulRestart | PowerAction::ForceRestart | PowerAction::AcPowercycle => {
-            rms::PowerOperation::PowerReset as i32
-        }
+        PowerAction::On => rms::PowerOperation::On as i32,
+        PowerAction::GracefulShutdown => rms::PowerOperation::GracefulShutdown as i32,
+        PowerAction::ForceOff => rms::PowerOperation::ForceOff as i32,
+        PowerAction::GracefulRestart => rms::PowerOperation::GracefulRestart as i32,
+        PowerAction::ForceRestart => rms::PowerOperation::ForceRestart as i32,
+        PowerAction::AcPowercycle => rms::PowerOperation::Reset as i32,
     }
 }
 
 fn map_rms_firmware_job_state(state: i32) -> FirmwareState {
     match rms::FirmwareJobState::try_from(state) {
-        Ok(rms::FirmwareJobState::FwJobQueued) => FirmwareState::Queued,
-        Ok(rms::FirmwareJobState::FwJobRunning) => FirmwareState::InProgress,
-        Ok(rms::FirmwareJobState::FwJobCompleted) => FirmwareState::Completed,
-        Ok(rms::FirmwareJobState::FwJobFailed) => FirmwareState::Failed,
+        Ok(rms::FirmwareJobState::Queued) => FirmwareState::Queued,
+        Ok(rms::FirmwareJobState::Running) => FirmwareState::InProgress,
+        Ok(rms::FirmwareJobState::Completed) => FirmwareState::Completed,
+        Ok(rms::FirmwareJobState::Failed) => FirmwareState::Failed,
         _ => FirmwareState::Unknown,
     }
 }
@@ -188,7 +187,6 @@ impl PowerShelfManager for RmsBackend {
                 node_id: identity.node_id.clone(),
                 rack_id: identity.rack_id.clone(),
                 operation,
-                ..Default::default()
             };
 
             match self.client.set_power_state(request).await {
@@ -251,14 +249,14 @@ impl PowerShelfManager for RmsBackend {
                 continue;
             };
 
-            let request = rms::UpdateNodeFirmwareRequest {
+            let request = rms::UpdateFirmwareRequest {
                 node_id: identity.node_id.clone(),
                 rack_id: identity.rack_id.clone(),
                 firmware_targets: firmware_targets.clone(),
                 ..Default::default()
             };
 
-            match self.client.update_node_firmware_async(request).await {
+            match self.client.update_firmware(request).await {
                 Ok(response) => {
                     let success = response.status == rms::ReturnCode::Success as i32;
 
@@ -331,7 +329,6 @@ impl PowerShelfManager for RmsBackend {
 
             let request = rms::GetFirmwareJobStatusRequest {
                 job_id: job_id.clone(),
-                ..Default::default()
             };
 
             match self.client.get_firmware_job_status(request).await {
@@ -394,7 +391,6 @@ impl PowerShelfManager for RmsBackend {
             let request = rms::GetNodeFirmwareInventoryRequest {
                 node_id: identity.node_id.clone(),
                 rack_id: identity.rack_id.clone(),
-                ..Default::default()
             };
 
             match self.client.get_node_firmware_inventory(request).await {
@@ -445,7 +441,6 @@ async fn list_firmware_object_ids(
 ) -> Result<Vec<String>, ComponentManagerError> {
     let response = client
         .list_firmware_objects(rms::ListFirmwareObjectsRequest {
-            metadata: None,
             only_available: false,
             hardware_type: String::new(),
         })
@@ -500,7 +495,6 @@ impl NvSwitchManager for RmsBackend {
                 node_id: identity.node_id.clone(),
                 rack_id: identity.rack_id.clone(),
                 operation,
-                ..Default::default()
             };
 
             match self.client.set_power_state(request).await {
@@ -563,14 +557,14 @@ impl NvSwitchManager for RmsBackend {
                 continue;
             };
 
-            let request = rms::UpdateNodeFirmwareRequest {
+            let request = rms::UpdateFirmwareRequest {
                 node_id: identity.node_id.clone(),
                 rack_id: identity.rack_id.clone(),
                 firmware_targets: firmware_targets.clone(),
                 ..Default::default()
             };
 
-            match self.client.update_node_firmware_async(request).await {
+            match self.client.update_firmware(request).await {
                 Ok(response) => {
                     let success = response.status == rms::ReturnCode::Success as i32;
 
@@ -641,7 +635,6 @@ impl NvSwitchManager for RmsBackend {
 
             let request = rms::GetFirmwareJobStatusRequest {
                 job_id: job_id.clone(),
-                ..Default::default()
             };
 
             match self.client.get_firmware_job_status(request).await {
@@ -707,37 +700,40 @@ mod tests {
     fn power_action_on_maps_to_power_on() {
         assert_eq!(
             to_rms_power_operation(PowerAction::On),
-            rms::PowerOperation::PowerOn as i32,
+            rms::PowerOperation::On as i32,
         );
     }
 
     #[test]
-    fn power_action_shutdown_maps_to_power_off() {
+    fn power_action_shutdown_maps_to_graceful_shutdown() {
         assert_eq!(
             to_rms_power_operation(PowerAction::GracefulShutdown),
-            rms::PowerOperation::PowerOff as i32,
+            rms::PowerOperation::GracefulShutdown as i32,
         );
     }
 
     #[test]
-    fn power_action_force_off_maps_to_power_off() {
+    fn power_action_force_off_maps_to_force_off() {
         assert_eq!(
             to_rms_power_operation(PowerAction::ForceOff),
-            rms::PowerOperation::PowerOff as i32,
+            rms::PowerOperation::ForceOff as i32,
         );
     }
 
     #[test]
-    fn power_action_restart_maps_to_power_reset() {
-        for action in [
-            PowerAction::GracefulRestart,
-            PowerAction::ForceRestart,
-            PowerAction::AcPowercycle,
+    fn power_action_restart_maps_to_matching_rms_operation() {
+        for (action, operation) in [
+            (
+                PowerAction::GracefulRestart,
+                rms::PowerOperation::GracefulRestart,
+            ),
+            (PowerAction::ForceRestart, rms::PowerOperation::ForceRestart),
+            (PowerAction::AcPowercycle, rms::PowerOperation::Reset),
         ] {
             assert_eq!(
                 to_rms_power_operation(action),
-                rms::PowerOperation::PowerReset as i32,
-                "expected PowerReset for {action:?}",
+                operation as i32,
+                "unexpected RMS power operation for {action:?}",
             );
         }
     }
@@ -745,7 +741,7 @@ mod tests {
     #[test]
     fn firmware_job_state_queued() {
         assert_eq!(
-            map_rms_firmware_job_state(rms::FirmwareJobState::FwJobQueued as i32),
+            map_rms_firmware_job_state(rms::FirmwareJobState::Queued as i32),
             FirmwareState::Queued,
         );
     }
@@ -753,7 +749,7 @@ mod tests {
     #[test]
     fn firmware_job_state_running() {
         assert_eq!(
-            map_rms_firmware_job_state(rms::FirmwareJobState::FwJobRunning as i32),
+            map_rms_firmware_job_state(rms::FirmwareJobState::Running as i32),
             FirmwareState::InProgress,
         );
     }
@@ -761,7 +757,7 @@ mod tests {
     #[test]
     fn firmware_job_state_completed() {
         assert_eq!(
-            map_rms_firmware_job_state(rms::FirmwareJobState::FwJobCompleted as i32),
+            map_rms_firmware_job_state(rms::FirmwareJobState::Completed as i32),
             FirmwareState::Completed,
         );
     }
@@ -769,7 +765,7 @@ mod tests {
     #[test]
     fn firmware_job_state_failed() {
         assert_eq!(
-            map_rms_firmware_job_state(rms::FirmwareJobState::FwJobFailed as i32),
+            map_rms_firmware_job_state(rms::FirmwareJobState::Failed as i32),
             FirmwareState::Failed,
         );
     }
@@ -867,7 +863,7 @@ mod tests {
         assert_eq!(calls.len(), 2);
         assert_eq!(calls[0].node_id, ps1.to_string());
         assert_eq!(calls[0].rack_id, rack_id.to_string());
-        assert_eq!(calls[0].operation, rms::PowerOperation::PowerOn as i32);
+        assert_eq!(calls[0].operation, rms::PowerOperation::On as i32);
         assert_eq!(calls[1].node_id, ps2.to_string());
     }
 
@@ -932,15 +928,18 @@ mod tests {
 
         let calls = mock.set_power_state_calls().await;
         assert_eq!(calls.len(), 1);
-        assert_eq!(calls[0].operation, rms::PowerOperation::PowerOff as i32);
+        assert_eq!(
+            calls[0].operation,
+            rms::PowerOperation::GracefulShutdown as i32,
+        );
     }
 
     #[carbide_macros::sqlx_test]
     async fn ps_update_firmware_success(pool: sqlx::PgPool) {
         let (mock, backend, rack_id, ps1, _ps2, _, _) = make_backend(&pool).await;
-        mock.enqueue_update_node_firmware_async(Ok(MockRmsApi::firmware_update_ok("job-aaa")))
+        mock.enqueue_update_firmware(Ok(MockRmsApi::firmware_update_ok("job-aaa")))
             .await;
-        mock.enqueue_update_node_firmware_async(Ok(MockRmsApi::firmware_update_ok("job-bbb")))
+        mock.enqueue_update_firmware(Ok(MockRmsApi::firmware_update_ok("job-bbb")))
             .await;
 
         let eps = vec![make_ps_endpoint(PS_MAC_1), make_ps_endpoint(PS_MAC_2)];
@@ -952,7 +951,7 @@ mod tests {
         assert!(results[0].success);
         assert!(results[1].success);
 
-        let calls = mock.update_node_firmware_async_calls().await;
+        let calls = mock.update_firmware_calls().await;
         assert_eq!(calls[0].firmware_targets[0].target, "pmc");
         assert_eq!(calls[0].node_id, ps1.to_string());
         assert_eq!(calls[0].rack_id, rack_id.to_string());
@@ -971,7 +970,7 @@ mod tests {
     #[carbide_macros::sqlx_test]
     async fn ps_update_firmware_multiple_components(pool: sqlx::PgPool) {
         let (mock, backend, _, _, _, _, _) = make_backend(&pool).await;
-        mock.enqueue_update_node_firmware_async(Ok(MockRmsApi::firmware_update_ok("job-1")))
+        mock.enqueue_update_firmware(Ok(MockRmsApi::firmware_update_ok("job-1")))
             .await;
 
         let eps = vec![make_ps_endpoint(PS_MAC_1)];
@@ -986,7 +985,7 @@ mod tests {
 
         assert!(results[0].success);
 
-        let calls = mock.update_node_firmware_async_calls().await;
+        let calls = mock.update_firmware_calls().await;
         assert_eq!(calls[0].firmware_targets.len(), 2);
         assert_eq!(calls[0].firmware_targets[0].target, "pmc");
         assert_eq!(calls[0].firmware_targets[1].target, "psu");
@@ -995,10 +994,8 @@ mod tests {
     #[carbide_macros::sqlx_test]
     async fn ps_update_firmware_failure(pool: sqlx::PgPool) {
         let (mock, backend, _, _, _, _, _) = make_backend(&pool).await;
-        mock.enqueue_update_node_firmware_async(Ok(MockRmsApi::firmware_update_fail(
-            "bad firmware file",
-        )))
-        .await;
+        mock.enqueue_update_firmware(Ok(MockRmsApi::firmware_update_fail("bad firmware file")))
+            .await;
 
         let eps = vec![make_ps_endpoint(PS_MAC_1)];
         let results = backend
@@ -1014,7 +1011,7 @@ mod tests {
     async fn ps_firmware_status_running(pool: sqlx::PgPool) {
         let (mock, backend, _, _, _, _, _) = make_backend(&pool).await;
 
-        mock.enqueue_update_node_firmware_async(Ok(MockRmsApi::firmware_update_ok("job-xyz")))
+        mock.enqueue_update_firmware(Ok(MockRmsApi::firmware_update_ok("job-xyz")))
             .await;
         let eps = vec![make_ps_endpoint(PS_MAC_1)];
         backend
@@ -1023,7 +1020,7 @@ mod tests {
             .unwrap();
 
         mock.enqueue_get_firmware_job_status(Ok(MockRmsApi::firmware_job_status_ok(
-            rms::FirmwareJobState::FwJobRunning,
+            rms::FirmwareJobState::Running,
         )))
         .await;
 
@@ -1061,7 +1058,7 @@ mod tests {
     async fn ps_firmware_status_completed(pool: sqlx::PgPool) {
         let (mock, backend, _, _, _, _, _) = make_backend(&pool).await;
 
-        mock.enqueue_update_node_firmware_async(Ok(MockRmsApi::firmware_update_ok("job-done")))
+        mock.enqueue_update_firmware(Ok(MockRmsApi::firmware_update_ok("job-done")))
             .await;
         let eps = vec![make_ps_endpoint(PS_MAC_1)];
         backend
@@ -1070,7 +1067,7 @@ mod tests {
             .unwrap();
 
         mock.enqueue_get_firmware_job_status(Ok(MockRmsApi::firmware_job_status_ok(
-            rms::FirmwareJobState::FwJobCompleted,
+            rms::FirmwareJobState::Completed,
         )))
         .await;
 
@@ -1084,7 +1081,7 @@ mod tests {
     async fn ps_firmware_status_failed(pool: sqlx::PgPool) {
         let (mock, backend, _, _, _, _, _) = make_backend(&pool).await;
 
-        mock.enqueue_update_node_firmware_async(Ok(MockRmsApi::firmware_update_ok("job-fail")))
+        mock.enqueue_update_firmware(Ok(MockRmsApi::firmware_update_ok("job-fail")))
             .await;
         let eps = vec![make_ps_endpoint(PS_MAC_1)];
         backend
@@ -1094,7 +1091,7 @@ mod tests {
 
         mock.enqueue_get_firmware_job_status(Ok(rms::GetFirmwareJobStatusResponse {
             status: rms::ReturnCode::Success as i32,
-            job_state: rms::FirmwareJobState::FwJobFailed as i32,
+            job_state: rms::FirmwareJobState::Failed as i32,
             error_message: "checksum mismatch".into(),
             ..Default::default()
         }))
@@ -1191,7 +1188,7 @@ mod tests {
         let calls = mock.set_power_state_calls().await;
         assert_eq!(calls[0].node_id, sw1.to_string());
         assert_eq!(calls[0].rack_id, rack_id.to_string());
-        assert_eq!(calls[0].operation, rms::PowerOperation::PowerOn as i32);
+        assert_eq!(calls[0].operation, rms::PowerOperation::On as i32);
         assert_eq!(calls[1].node_id, sw2.to_string());
     }
 
@@ -1211,12 +1208,13 @@ mod tests {
 
         let calls = mock.set_power_state_calls().await;
         assert_eq!(calls.len(), 1);
+        assert_eq!(calls[0].operation, rms::PowerOperation::ForceOff as i32);
     }
 
     #[carbide_macros::sqlx_test]
     async fn sw_queue_firmware_updates_success(pool: sqlx::PgPool) {
         let (mock, backend, _, _, _, sw1, _) = make_backend(&pool).await;
-        mock.enqueue_update_node_firmware_async(Ok(MockRmsApi::firmware_update_ok("sw-job-1")))
+        mock.enqueue_update_firmware(Ok(MockRmsApi::firmware_update_ok("sw-job-1")))
             .await;
 
         let eps = vec![make_sw_endpoint(SW_MAC_1)];
@@ -1231,7 +1229,7 @@ mod tests {
 
         assert!(results[0].success);
 
-        let calls = mock.update_node_firmware_async_calls().await;
+        let calls = mock.update_firmware_calls().await;
         assert_eq!(calls[0].firmware_targets[0].target, "bmc");
         assert_eq!(calls[0].firmware_targets[1].target, "bios");
         assert_eq!(calls[0].node_id, sw1.to_string());
@@ -1247,7 +1245,7 @@ mod tests {
     async fn sw_firmware_status(pool: sqlx::PgPool) {
         let (mock, backend, _, _, _, _, _) = make_backend(&pool).await;
 
-        mock.enqueue_update_node_firmware_async(Ok(MockRmsApi::firmware_update_ok("sw-job-2")))
+        mock.enqueue_update_firmware(Ok(MockRmsApi::firmware_update_ok("sw-job-2")))
             .await;
         let eps = vec![make_sw_endpoint(SW_MAC_1)];
         backend
@@ -1256,7 +1254,7 @@ mod tests {
             .unwrap();
 
         mock.enqueue_get_firmware_job_status(Ok(MockRmsApi::firmware_job_status_ok(
-            rms::FirmwareJobState::FwJobCompleted,
+            rms::FirmwareJobState::Completed,
         )))
         .await;
 
