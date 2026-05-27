@@ -41,5 +41,4 @@ pub struct MachineStateHandlerSiteConfig {
     pub spdm_enabled: bool,
 
     pub dpu_enable_secure_boot: bool,
-    pub allow_zero_dpu_hosts: bool,
 }
