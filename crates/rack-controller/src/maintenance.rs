@@ -740,20 +740,20 @@ async fn rms_get_firmware_upgrade_status(
                 if !response.node_id.is_empty() {
                     device.node_id = response.node_id.clone();
                 }
-                match response.job_state {
-                    0 => {
+                match rms::FirmwareJobState::try_from(response.job_state) {
+                    Ok(rms::FirmwareJobState::Queued) => {
                         device.status = "pending".into();
                         device.error_message = None;
                     }
-                    1 => {
+                    Ok(rms::FirmwareJobState::Running) => {
                         device.status = "in_progress".into();
                         device.error_message = None;
                     }
-                    2 => {
+                    Ok(rms::FirmwareJobState::Completed) => {
                         device.status = "completed".into();
                         device.error_message = None;
                     }
-                    3 => {
+                    Ok(rms::FirmwareJobState::Failed) => {
                         device.status = "failed".into();
                         device.error_message = Some(if response.error_message.is_empty() {
                             response.state_description
@@ -761,7 +761,7 @@ async fn rms_get_firmware_upgrade_status(
                             response.error_message
                         });
                     }
-                    _ => {
+                    Ok(rms::FirmwareJobState::Unspecified) | Err(_) => {
                         tracing::warn!(
                             job_id = %job_id,
                             job_state = response.job_state,
